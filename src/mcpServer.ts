@@ -1,16 +1,28 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { execute, getStatus } from "./workflow.js";
-const server = new Server({ name: "multilingual-content-pipeline", version: "1.0.0" }, { capabilities: { tools: { } } });
-server.setRequestHandler("tools/list", async () => ({
+import { run } from "./workflow.js";
+
+export const server = new Server(
+  { name: "multilingual-content-pipeline", version: "1.0.0" },
+  { capabilities: { tools: {} } }
+);
+
+server.setRequestHandler("list_tools", async () => ({
   tools: [
-    { name: "execute", description: "Execute workflow: Multi-language content generation pipeline", inputSchema: { type: "object", properties: { input: { type: "object" }, params: { type: "object" } }, required: ["input"] } },
-    { name: "status", description: "Get workflow execution status", inputSchema: { type: "object", properties: { executionId: { type: "string" } } } }
-  ]
+    {
+      name: "localize_content",
+      description: "Translate and localize content into multiple languages",
+      inputSchema: { type: "object", properties: {          content: { type: "string", description: "Source content" },
+          languages: { type: "string", description: "Comma-separated language codes (e.g. es,fr,de)" },
+      }, required: ["content", "languages"] },
+    },
+  ],
 }));
-server.setRequestHandler("tools/call", async (req) => {
-  const { name, arguments: args } = req.params;
-  if (name === "execute") return { content: [{ type: "text", text: JSON.stringify(await execute(args.input, args.params)) }] };
-  if (name === "status") return { content: [{ type: "text", text: JSON.stringify(await getStatus(args.executionId)) }] };
-  throw new Error("Unknown tool: " + name);
+
+server.setRequestHandler("call_tool", async (request) => {
+  const { name, arguments: args } = request.params;
+  if (name === "localize_content") {
+    const result = await run(args);
+    return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+  }
+  throw new Error("Unknown tool");
 });
-export { server };
