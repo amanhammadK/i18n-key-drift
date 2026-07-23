@@ -1,9 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { execute, getStatus } from "../src/workflow.js";
-describe("multilingual-content-pipeline", () => {
+import { run } from "../src/workflow.js";
+
+describe("Multilingual Content Pipeline", () => {
   it("should execute workflow", async () => {
-    const r = await execute({ test: true });
-    expect(r).toHaveProperty("executionId");
-    expect(r).toHaveProperty("status", "completed");
+    const r = await run({test: true});
+    expect(r).toBeDefined();
+    expect(r).toHaveProperty("configured");
+    expect(r).toHaveProperty("segmentCount");
+    expect(r).toHaveProperty("languages");
+    expect(r).toHaveProperty("localized");
   });
 });
