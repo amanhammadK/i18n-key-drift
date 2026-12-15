@@ -1,200 +1,172 @@
-# Multilingual Content Pipeline
+# i18n-key-drift
 
-[![License: Commercial](https://img.shields.io/badge/License-Commercial-red.svg)](LICENSE)
-[![Node.js 18+](https://img.shields.io/badge/Node.js-18+-green.svg)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3+-blue.svg)](https://www.typescriptlang.org/)
-[![MCP Compatible](https://img.shields.io/badge/MCP-Compatible-green.svg)](https://modelcontextprotocol.io/)
+Localization linter for JSON, GNU gettext (`.po`), and Java `.properties` locale files. Audits target catalogs against a base reference locale to catch missing or extra keys, placeholder mismatches, broken ICU MessageFormat syntax, empty translations, untranslated copies, inline HTML tag drift, and unused keys across source code.
 
-Enterprise-grade content translation and localization pipeline supporting 12+ languages with automatic language detection, readability analysis, cultural adaptation suggestions, and translation confidence scoring. Delivered as an MCP server for AI-assisted localization workflows.
-
-## Features
-
-- **Multi-Language Support** — 12 languages: English, Spanish, French, German, Portuguese, Italian, Japanese, Chinese, Korean, Arabic, Hindi, Russian
-- **Automatic Language Detection** — Character and word pattern analysis with confidence scoring
-- **Translation Confidence** — Quality estimation based on sentence structure, technical terms, and language pair difficulty
-- **Cultural Adaptation** — Detection of idioms, currency formats, date formats, and spelling variants
-- **Readability Analysis** — Flesch-Kincaid scoring for translated content
-- **Segment-Based Translation** — Content splitting for accurate paragraph-level translation
-- **LLM-Powered Translation** — AI translation preserving meaning and tone
-- **MCP Server** — Seamless integration with localization tools and workflows
+Zero third-party runtime dependencies (Python 3.10+ standard library only).
 
 ## Architecture
 
 ```
-multilingual-content-pipeline/
-├── src/
-│   ├── core.ts            # Language detection, confidence scoring, cultural analysis
-│   ├── workflow.ts        # Pipeline orchestration
-│   ├── activities/
-│   │   ├── index.ts       # Activity implementations (extract, translate, localize)
-│   │   └── llm.ts         # LLM integration for translation
-│   ├── llm.ts             # OpenAI API client
-│   ├── mcpServer.ts       # MCP tool definitions and routing
-│   └── index.ts           # Express server with SSE transport
-├── tests/
-├── Dockerfile
-└── tsconfig.json
-```
-
-### Pipeline Flow
-
-```
-┌──────────────┐    ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-│   Detect     │ →  │   Extract    │ →  │  Translate   │ →  │   Localize   │
-│   Language   │    │   Segments   │    │   (LLM)      │    │   (Culture)  │
-└──────────────┘    └──────────────┘    └──────────────┘    └──────────────┘
+                  +-----------------------------+
+                  |  locales/ (JSON/PO/props)   |
+                  +--------------+--------------+
+                                 |
+                                 v
+                  +--------------+--------------+
+                  |   parsers.py (Catalogs +    |
+                  |   line-number indexing)     |
+                  +--------------+--------------+
+                                 |
+        +------------------------+------------------------+
+        |                        |                        |
+        v                        v                        v
++-------+--------+      +--------+--------+      +--------+--------+
+|  auditor.py    |      |   scanner.py    |      |   skeleton.py   |
+|  - key diff    |<-----+  unused-key     |      |  sync-skeleton  |
+|  - ICU parser  |      |  source walk    |      |  empty/todo/base|
+|  - placeholders|      +-----------------+      +--------+--------+
+|  - HTML tags   |                                        |
+|  - untranslated|                                        v
++-------+--------+                               Updated locale files
+        |
+        v
++-------+-----------------------------------+
+|  formatters.py: table | json | sarif 2.1  |
++-------------------------------------------+
 ```
 
 ## Installation
 
-### Prerequisites
-
-- Node.js 18+
-- npm
-
-### Setup
+Install directly from GitHub:
 
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd multilingual-content-pipeline
-
-# Install dependencies
-npm install
-
-# Copy environment configuration
-cp .env.example .env
-# Edit .env with your credentials
+pip install git+https://github.com/amanhammadK/i18n-key-drift.git
 ```
 
-### Docker
+Or install in editable mode for local development:
 
 ```bash
-docker build -t multilingual-content-pipeline .
-docker run -p 8080:8080 --env-file .env multilingual-content-pipeline
+git clone https://github.com/amanhammadK/i18n-key-drift.git
+cd i18n-key-drift
+pip install -e ".[dev]"
 ```
 
-## Usage
+## Supported Locale Layouts and Formats
 
-### Start the Server
+- **Flat directory**: `locales/en.json`, `locales/es.json`, `locales/fr.json`, `locales/ar.json` (also `en.po`, `messages_en.properties`).
+- **Per-locale subdirectories**: `locales/en/common.json`, `locales/es/common.json`, or `locales/en/LC_MESSAGES/messages.po`. Multiple files per locale are automatically namespaced by relative file stem.
+
+## Checks Performed
+
+| Rule ID | Severity | Description |
+| --- | --- | --- |
+| `PARSE_ERROR` | error | Malformed JSON, PO, or properties file. |
+| `MISSING_KEY` | error | Key exists in base locale but is missing in target locale. |
+| `EXTRA_KEY` | warning | Key exists in target locale but not in base locale. |
+| `TYPE_MISMATCH` | error | Target value type or object nesting disagrees with base locale. |
+| `EMPTY_TRANSLATION` | error | Target translation is empty or whitespace-only when base is non-empty. |
+| `UNTRANSLATED_COPY` | warning | Target translation matches base prose verbatim (ignores short codes, URLs, and placeholder-only values). |
+| `PLACEHOLDER_MISMATCH` | error | Mismatched `{count}`, `{{name}}`, `${var}`, `%s`, `%d`, `%1$s`, or `%(user)s` tokens. |
+| `BROKEN_ICU_SYNTAX` | error | Unbalanced braces, invalid ICU format type, invalid plural selector, or missing `other` branch. |
+| `HTML_TAG_MISMATCH` | error | Missing, extra, or unbalanced inline HTML tags (allows translated attributes and word-order changes). |
+| `UNUSED_KEY` | warning | Base locale key not referenced in scanned `--source-dir` files (respects dynamic prefix patterns like ``t(`errors.${code}`)``). |
+
+## CLI Usage
+
+### Audit Locales (Table Output)
 
 ```bash
-npm run dev
-# or
-npm start
+i18n-key-drift audit ./locales --base en --source-dir ./src
 ```
 
-The server starts on port `8080` by default.
+Sample output:
 
-### Health Check
+```text
+Base locale: en (8 keys)
+Locales dir: locales
+
+LOCALE | COVERAGE | PRESENT | MISSING | EXTRA | EMPTY | UNTRANSLATED | PLACEHOLDER | ICU | HTML
+-------+----------+---------+---------+-------+-------+--------------+-------------+-----+-----
+es     | 75.0%    | 6/8     | 1       | 1     | 1     | 1            | 1           | 1   | 1
+
+SEVERITY | RULE                 | LOCALE | LOCATION  | KEY           | MESSAGE
+---------+----------------------+--------+-----------+---------------+---------------------------------------------------------------
+ERROR    | EMPTY_TRANSLATION    | es     | es.json:9 | empty_check   | Empty translation for key 'empty_check'.
+ERROR    | BROKEN_ICU_SYNTAX    | es     | es.json:7 | items         | Broken ICU syntax in 'items': Unclosed '{' starting at index 0.
+ERROR    | MISSING_KEY          | es     | es.json   | nav.settings  | Missing translation key 'nav.settings' (defined in 'en').
+ERROR    | HTML_TAG_MISMATCH    | es     | es.json:8 | notice        | HTML tag mismatch in 'notice': Missing HTML tags: <strong> (expected 1, got 0). Extra HTML tags: <em> (expected 0, got 1).
+ERROR    | PLACEHOLDER_MISMATCH | es     | es.json:6 | welcome       | Placeholder mismatch in 'welcome': missing {{name}}; extra {{nombre}}.
+WARNING  | UNTRANSLATED_COPY    | es     | es.json:3 | nav.home      | Untranslated copy in 'nav.home': value is identical to 'en'.
+WARNING  | EXTRA_KEY            | es     | es.json:4 | nav.extra_tab | Extra key 'nav.extra_tab' not present in base locale 'en'.
+WARNING  | UNUSED_KEY           | en     | en.json:10| unused_banner | Base locale key 'unused_banner' was not referenced in src.
+
+Summary: 5 error(s), 3 warning(s), 0 note(s)
+```
+
+### Generate SARIF 2.1.0 for GitHub Code Scanning
 
 ```bash
-curl http://localhost:8080/health
+i18n-key-drift audit ./locales --base en --format sarif --output i18n-drift.sarif
 ```
 
-### MCP Integration
+### Sync Missing Keys with `sync-skeleton`
 
-Connect via SSE:
-
-- **SSE Endpoint:** `http://localhost:8080/sse`
-- **Message Endpoint:** `http://localhost:8080/message`
-
-## API
-
-### MCP Tools
-
-#### `localize_content`
-
-Translates and localizes content into multiple target languages.
-
-**Parameters:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `content` | string | Yes | Source content to translate |
-| `languages` | string | Yes | Comma-separated language codes (e.g., `es,fr,de`) |
-
-**Response:**
-
-```json
-{
-  "status": "completed",
-  "sourceLanguage": "en",
-  "languageConfidence": 0.95,
-  "targetLanguages": ["es", "fr"],
-  "translatedContent": {
-    "es": { "confidence": 0.82, "culturalNotes": ["Currency format detected"] },
-    "fr": { "confidence": 0.78, "culturalNotes": ["Idiom detected: 'break a leg'"] }
-  },
-  "overallConfidence": 0.80,
-  "readabilityScore": 8.5,
-  "readabilityGrade": "High School",
-  "culturalNotes": ["Idiom detected: 'break a leg' - may need cultural adaptation"]
-}
-```
-
-## Supported Languages
-
-| Code | Language | Detection Pattern |
-|------|----------|-------------------|
-| `en` | English | Latin alphabet, common words |
-| `es` | Spanish | Accented characters (á, é, í, ó, ú, ñ) |
-| `fr` | French | Diacritics (à, â, é, è, ê, ë, ç, œ) |
-| `de` | German | Umlauts (ä, ö, ü, ß) |
-| `pt` | Portuguese | Tildes and accents (ã, õ, ç, á) |
-| `it` | Italian | Accented vowels (à, è, é, ì, í, ò, ó, ù) |
-| `ja` | Japanese | Hiragana/Katakana (U+3040–U+309F, U+30A0–U+30FF) |
-| `zh` | Chinese | CJK Unified Ideographs (U+4E00–U+9FFF) |
-| `ko` | Korean | Hangul Syllables (U+AC00–U+D7AF) |
-| `ar` | Arabic | Arabic block (U+0600–U+06FF) |
-| `hi` | Hindi | Devanagari block (U+0900–U+097F) |
-| `ru` | Russian | Cyrillic block (U+0400–U+04FF) |
-
-## Translation Confidence Factors
-
-| Factor | Effect |
-|--------|--------|
-| Long sentences (>50 words) | -0.10 |
-| Very short sentences (<10 words) | -0.05 |
-| Technical terms (3+) | -0.15 |
-| High number density | -0.05 |
-| Difficult language pair (en↔ja, en↔zh) | -0.20 |
-| Cultural adaptation needed (en↔ar, en↔ja) | Note generated |
-
-## Cultural Adaptation Detection
-
-| Pattern | Suggestion |
-|---------|------------|
-| English idioms | "Break a leg" → Cultural adaptation needed |
-| Currency ($) | Convert to local currency format |
-| Date formats (MM/DD/YYYY) | Convert to locale-appropriate format |
-| 12-hour time (AM/PM) | Consider 24-hour format |
-| US spelling (color, center) | Consider local spelling variant |
-
-## Readability Metrics
-
-| Metric | Description |
-|--------|-------------|
-| Flesch-Kincaid | U.S. school grade level |
-| Grade Level | Elementary, Middle School, High School, College, Graduate |
-| Avg Words/Sentence | Mean sentence length |
-| Avg Syllables/Word | Word complexity measure |
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `PORT` | No | `8080` | Server port |
-| `OPENAI_API_KEY` | Yes | — | OpenAI API key for translation |
-| `OPENAI_BASE_URL` | No | `https://api.openai.com/v1` | OpenAI API base URL |
-| `OPENAI_MODEL` | No | `gpt-4o-mini` | OpenAI model for translation |
-
-## Testing
+Preview changes without touching files:
 
 ```bash
-npm test
+i18n-key-drift sync-skeleton ./locales --base en --fill todo --dry-run
+```
+
+Write missing keys to existing locales and scaffold a new `de.json`:
+
+```bash
+i18n-key-drift sync-skeleton ./locales --base en --locales es,fr,de --fill empty --prune-extra
+```
+
+### Print Coverage Stats Only
+
+```bash
+i18n-key-drift stats ./locales --base en
+```
+
+## Subcommand and Flag Reference
+
+| Subcommand | Flag | Default | Description |
+| --- | --- | --- | --- |
+| `audit` | `--base LOCALE` | `en` | Reference base locale. |
+| `audit` | `--locales a,b` | all non-base | Restrict audit to specific target locales. |
+| `audit` | `--format {table,json,sarif}` | `table` | Output serialization format. |
+| `audit` | `--source-dir DIR` | none | Scan source files for unused base keys. |
+| `audit` | `--fail-on {error,warning,never}` | `error` | Exit code 1 threshold. |
+| `audit` | `--ignore-rule RULE` | none | Suppress one or more rule IDs (repeatable or CSV). |
+| `audit` | `--ignore-key GLOB` | none | Exclude matching keys using glob patterns (repeatable). |
+| `audit` | `--min-untranslated-len N` | `4` | Minimum string length for untranslated copy checks. |
+| `audit` | `--no-untranslated`, `--no-extra`, `--no-html`, `--no-icu`, `--no-placeholders` | false | Disable individual check categories. |
+| `audit` | `--output FILE` | stdout | Write formatted output to a UTF-8 file. |
+| `sync-skeleton` | `--base LOCALE` | `en` | Reference base locale. |
+| `sync-skeleton` | `--locales a,b` | existing targets | Target locales to sync (creates missing target files when named). |
+| `sync-skeleton` | `--fill {empty,todo,base}` | `empty` | Value inserted for missing string keys (`""`, `"[TODO] <base>"`, or `<base>`). |
+| `sync-skeleton` | `--prune-extra` | false | Remove keys absent from the base locale. |
+| `sync-skeleton` | `--dry-run` | false | Report planned additions and removals without writing files. |
+| `sync-skeleton` | `--format {table,json}` | `table` | Output format. |
+| `stats` | `--base LOCALE` | `en` | Reference base locale. |
+| `stats` | `--locales a,b` | all non-base | Target locales to summarize. |
+| `stats` | `--format {table,json}` | `table` | Output format. |
+
+## Exit Codes
+
+- `0`: Audit passed within the `--fail-on` threshold, or command succeeded.
+- `1`: Audit found issues at or above the `--fail-on` threshold.
+- `2`: Invalid CLI arguments, unknown rule ID, missing directory, or missing base locale.
+
+## Development
+
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
 ```
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT

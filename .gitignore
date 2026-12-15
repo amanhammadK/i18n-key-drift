@@ -1,12 +1,14 @@
-node_modules/
-dist/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
 build/
-.env
-*.log
-.DS_Store
-coverage/
-.next/
-.cache/
-temp/
-tmp/
-# ci-trigger
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+*.sarif
